@@ -2,81 +2,133 @@
 FastAPI Backend Application Entrypoint
 E-Commerce Intelligence & Decision Support Platform (EcomIQ)
 
-Purpose:
---------
-Runs the REST API backend server with interactive Swagger documentation,
-CORS support, and in-memory data loading.
+==============================================================================
+STUDENT GUIDE / VIVA CHEAT SHEET:
+------------------------------------------------------------------------------
+What is this file?
+- This is the "main front door" of our web backend.
+- It creates the FastAPI web application, sets up CORS (so web browsers can
+  talk to it), loads our data into memory on startup, and registers all the
+  API endpoints (URLs) defined in `backend/api/routes.py`.
 
-To start the server:
-  uvicorn backend.main:app --reload --port 8000
+How do you run it?
+- Command: uvicorn backend.main:app --reload --port 8000
+- Then open your browser to: http://127.0.0.1:8000/docs
+- FastAPI will automatically show an interactive Swagger page where you can
+  click and test every endpoint with real data!
+==============================================================================
 """
 
-import sys
 import os
+import sys
+from contextlib import asynccontextmanager
 
-# Ensure project root is in Python path
+# -----------------------------------------------------------------------------
+# STEP 1: Add Project Root to Python Path
+# -----------------------------------------------------------------------------
+# This ensures Python can find 'backend', 'data', and other folders
+# no matter which folder you run the command from.
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from contextlib import asynccontextmanager
 
-from backend.database.data_loader import db
 from backend.api.routes import router as api_router
 
+# Import our custom modules
+from backend.database.data_loader import db
 
+
+# -----------------------------------------------------------------------------
+# STEP 2: Server Lifespan (Startup & Shutdown)
+# -----------------------------------------------------------------------------
+# When the server starts up, we want to load our CSV files and machine learning
+# models into memory ONCE so that all future API requests are super fast.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load data and models on startup."""
-    print("\n[FastAPI] Initializing server...")
+    """
+    Runs automatically when the FastAPI server starts and stops.
+    """
+    print("\n" + "=" * 60)
+    print("  Starting E-Commerce Intelligence API Server...")
+    print("=" * 60)
+    
+    # Load all datasets and ML models into memory
     db.load_all()
-    print("[FastAPI] Server startup complete! Interactive docs at: http://localhost:8000/docs\n")
-    yield
-    print("[FastAPI] Server shutting down.")
+    
+    print("\n[SUCCESS] Server is ready!")
+    print("Interactive Documentation: http://127.0.0.1:8000/docs")
+    print("Health Check Endpoint:     http://127.0.0.1:8000/api/health")
+    print("=" * 60 + "\n")
+    
+    yield  # The server is now running and serving user requests
+    
+    # This runs when you press CTRL+C to stop the server
+    print("\n[INFO] Server shutting down safely. Goodbye!")
 
 
-# Create FastAPI application
+# -----------------------------------------------------------------------------
+# STEP 3: Create FastAPI App
+# -----------------------------------------------------------------------------
 app = FastAPI(
     title="E-Commerce Intelligence & Decision Support API",
     description="""
-    REST API providing real-time personalized product recommendations,
-    customer RFM analytics, product catalog intelligence, and ML model evaluation metrics.
+    ## University Student / Academic Project API
+    A beginner-friendly REST API for E-Commerce analytics and product recommendations.
     
-    ### Available Features:
-    * **Personalized Recommendations:** Top-5 product recommendations powered by Decision Tree & Logistic Regression models.
-    * **Customer Intelligence:** Customer RFM segmentation, spending metrics, and order history.
-    * **Catalog Performance:** SKU velocity, popularity scores, and product search.
-    * **Model Benchmarks:** Real Hit-Rate@5 comparisons and 95% confidence intervals.
+    ### Key Features:
+    * **Top-5 Recommendations:** Machine Learning models (Decision Tree & Logistic Regression).
+    * **Customer Analytics:** RFM (Recency, Frequency, Monetary) segmentation.
+    * **Product Catalog:** Bestsellers, inventory velocity, and search.
+    * **Model Evaluation:** Hit-Rate@5 benchmarks comparing ML models against popularity.
     """,
     version="1.0.0",
     lifespan=lifespan
 )
 
-# Enable CORS (Cross-Origin Resource Sharing)
+
+# -----------------------------------------------------------------------------
+# STEP 4: Configure CORS (Cross-Origin Resource Sharing)
+# -----------------------------------------------------------------------------
+# Why do we need CORS?
+# Browsers block web pages from fetching data from a different port/domain by default.
+# Allowing CORS lets our HTML frontend dashboard (e.g. at /dashboard/) talk to our API.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allows frontend demo and local web apps to connect
+    allow_origins=["*"],        # Allow requests from any origin
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["*"],        # Allow all HTTP methods (GET, POST, etc.)
+    allow_headers=["*"],        # Allow all HTTP headers
 )
 
-# Register API routes with prefix /api
+
+# -----------------------------------------------------------------------------
+# STEP 5: Register API Endpoints
+# -----------------------------------------------------------------------------
+# All endpoints in 'routes.py' will be prefixed with '/api'
+# Example: /health becomes /api/health
 app.include_router(api_router, prefix="/api")
 
 
+# -----------------------------------------------------------------------------
+# STEP 6: Root Welcome Route
+# -----------------------------------------------------------------------------
 @app.get("/", tags=["Root"])
 def root():
-    """Welcome route providing helpful links."""
+    """
+    Root endpoint. When someone visits http://127.0.0.1:8000/
+    this provides a friendly welcome message with direct links.
+    """
     return {
         "message": "Welcome to the E-Commerce Intelligence & Decision Support API!",
+        "status": "online",
         "interactive_docs": "http://localhost:8000/docs",
         "health_check": "http://localhost:8000/api/health",
         "sample_endpoints": {
             "platform_kpis": "/api/kpis",
-            "customer_recommendations": "/api/recommendations/12347",
+            "customer_recommendations": "/api/recommendations/16128?model=decision_tree",
             "customer_profile": "/api/customers/12347",
             "popular_products": "/api/products/popular",
             "model_benchmarks": "/api/models/benchmarks"
@@ -84,7 +136,10 @@ def root():
     }
 
 
+# -----------------------------------------------------------------------------
+# STEP 7: Run directly with Python (Optional)
+# -----------------------------------------------------------------------------
+# You can run this file directly by typing: python backend/main.py
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("backend.main:app", host="127.0.0.1", port=8000, reload=True)
-

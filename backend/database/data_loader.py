@@ -1,99 +1,177 @@
 """
-Data Loader Module for Backend
+Data Loader Module for Backend (Multi-Workspace Ready)
 E-Commerce Intelligence & Decision Support Platform
 
-Purpose:
---------
-Loads all necessary processed CSV datasets and trained machine learning
-models into memory once at server startup for fast response times.
+What does this file do?
+- Loads the default UCI Online Retail II CSVs and baseline .joblib models once at startup.
+- Holds isolated per-business workspaces in memory so uploading Business A vs Business B
+  never mixes their datasets, retrained ML models, evaluation metrics, or reports.
 """
 
 import os
+import sys
+
+_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
 import joblib
 import pandas as pd
 
-# Base project directory
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BASE_DIR = _PROJECT_ROOT
 DATA_DIR = os.path.join(BASE_DIR, "data", "processed")
 MODEL_DIR = os.path.join(BASE_DIR, "models", "trained_models")
 OUTPUTS_DIR = os.path.join(BASE_DIR, "outputs")
 
 
 class DataLoader:
-    """Singleton class that holds in-memory cached datasets and models."""
+    """Manages active datasets, per-business ML models, and isolated business workspaces."""
 
     def __init__(self):
         self.customers_df = None
         self.products_df = None
+        self.cp_features_df = None
         self.dt_recommendations_df = None
         self.lr_recommendations_df = None
         self.popularity_recommendations_df = None
-        self.evaluation_metrics_df = None
         self.top5_popular_df = None
+        self.evaluation_metrics_df = None
+        self.statistical_tests_df = None
+
+        # Pre-trained default UCI models
         self.dt_model = None
         self.lr_model = None
         self.scaler = None
+
+        # Business workspace & custom-trained model state
+        self.workspace_id = "default"
+        self.dataset_mode = "default"
+        self.dataset_name = "UCI Online Retail II (Default)"
+        self.uploaded_at = None
+        self.live_snapshots = {}
+
+        # Per-business custom models & evaluation
+        self.custom_dt_model = None
+        self.custom_lr_model = None
+        self.custom_scaler = None
+        self.ml_activated = True
+        self.active_engine = "decision_tree"
+        self.custom_evaluation = None
+
+        # Isolated workspace store: {workspace_id: state_dict}
+        self.workspaces: dict[str, dict] = {}
         self.is_loaded = False
 
+    def save_active_workspace(self):
+        """Snapshot current workspace pointers into isolated registry."""
+        self.workspaces[self.workspace_id] = {
+            "workspace_id": self.workspace_id,
+            "dataset_mode": self.dataset_mode,
+            "dataset_name": self.dataset_name,
+            "uploaded_at": self.uploaded_at,
+            "customers_df": self.customers_df,
+            "products_df": self.products_df,
+            "cp_features_df": self.cp_features_df,
+            "dt_recommendations_df": self.dt_recommendations_df,
+            "lr_recommendations_df": self.lr_recommendations_df,
+            "popularity_recommendations_df": self.popularity_recommendations_df,
+            "top5_popular_df": self.top5_popular_df,
+            "live_snapshots": self.live_snapshots,
+            "custom_dt_model": self.custom_dt_model,
+            "custom_lr_model": self.custom_lr_model,
+            "custom_scaler": self.custom_scaler,
+            "ml_activated": self.ml_activated,
+            "active_engine": self.active_engine,
+            "custom_evaluation": self.custom_evaluation,
+        }
+
+    def activate_workspace(self, workspace_id: str) -> bool:
+        """Switch active workspace cleanly without mixing business data."""
+        if workspace_id not in self.workspaces:
+            return False
+        state = self.workspaces[workspace_id]
+        for key, val in state.items():
+            setattr(self, key, val)
+        return True
+
+    def reset_to_default(self):
+        """Restore default UCI workspace cleanly."""
+        if "default" in self.workspaces:
+            self.activate_workspace("default")
+            return
+        self.workspace_id = "default"
+        self.dataset_mode = "default"
+        self.dataset_name = "UCI Online Retail II (Default)"
+        self.uploaded_at = None
+        self.live_snapshots = {}
+        self.custom_dt_model = None
+        self.custom_lr_model = None
+        self.custom_scaler = None
+        self.ml_activated = True
+        self.active_engine = "decision_tree"
+        self.custom_evaluation = None
+        self.is_loaded = False
+        self.load_all()
+
     def load_all(self):
-        """Load datasets and models into memory."""
+        """Load default UCI CSVs and trained ML models into memory once."""
         if self.is_loaded:
             return
 
-        print("[Backend] Loading data and machine learning models into memory...")
+        print("[Backend] Loading datasets and machine learning models into memory...")
 
-        # 1. Customer Profiles & Features
-        cust_path = os.path.join(DATA_DIR, "customer_features.csv")
-        if os.path.exists(cust_path):
-            self.customers_df = pd.read_csv(cust_path)
+        cust_file = os.path.join(DATA_DIR, "customer_features.csv")
+        if os.path.exists(cust_file):
+            self.customers_df = pd.read_csv(cust_file)
             print(f"  [OK] Loaded {len(self.customers_df):,} customer profiles.")
 
-        # 2. Product Catalog & Performance
-        prod_path = os.path.join(DATA_DIR, "product_features.csv")
-        if os.path.exists(prod_path):
-            self.products_df = pd.read_csv(prod_path)
+        prod_file = os.path.join(DATA_DIR, "product_features.csv")
+        if os.path.exists(prod_file):
+            self.products_df = pd.read_csv(prod_file)
             print(f"  [OK] Loaded {len(self.products_df):,} catalog products.")
 
-        # 3. Top-5 Recommendations Datasets
-        dt_rec_path = os.path.join(DATA_DIR, "decision_tree_recommendations.csv")
-        if os.path.exists(dt_rec_path):
-            self.dt_recommendations_df = pd.read_csv(dt_rec_path)
+        cp_file = os.path.join(DATA_DIR, "customer_product_features.csv")
+        if os.path.exists(cp_file):
+            self.cp_features_df = pd.read_csv(cp_file)
 
-        lr_rec_path = os.path.join(DATA_DIR, "logistic_regression_recommendations.csv")
-        if os.path.exists(lr_rec_path):
-            self.lr_recommendations_df = pd.read_csv(lr_rec_path)
+        for attr, fname in [
+            ("dt_recommendations_df", "decision_tree_recommendations.csv"),
+            ("lr_recommendations_df", "logistic_regression_recommendations.csv"),
+            ("popularity_recommendations_df", "popularity_recommendations.csv"),
+            ("top5_popular_df", "top5_popular_products.csv"),
+        ]:
+            fpath = os.path.join(DATA_DIR, fname)
+            if os.path.exists(fpath):
+                setattr(self, attr, pd.read_csv(fpath))
 
-        pop_rec_path = os.path.join(DATA_DIR, "popularity_recommendations.csv")
-        if os.path.exists(pop_rec_path):
-            self.popularity_recommendations_df = pd.read_csv(pop_rec_path)
+        metrics_file = os.path.join(OUTPUTS_DIR, "model_evaluation_metrics.csv")
+        if os.path.exists(metrics_file):
+            self.evaluation_metrics_df = pd.read_csv(metrics_file)
 
-        # 4. Top-5 Popular Products Reference
-        top5_path = os.path.join(DATA_DIR, "top5_popular_products.csv")
-        if os.path.exists(top5_path):
-            self.top5_popular_df = pd.read_csv(top5_path)
+        stats_file = os.path.join(OUTPUTS_DIR, "statistical_tests.csv")
+        if os.path.exists(stats_file):
+            self.statistical_tests_df = pd.read_csv(stats_file)
 
-        # 5. Model Evaluation Metrics
-        metrics_path = os.path.join(OUTPUTS_DIR, "model_evaluation_metrics.csv")
-        if os.path.exists(metrics_path):
-            self.evaluation_metrics_df = pd.read_csv(metrics_path)
-
-        # 6. Trained Models
-        dt_model_path = os.path.join(MODEL_DIR, "decision_tree.joblib")
-        if os.path.exists(dt_model_path):
-            self.dt_model = joblib.load(dt_model_path)
-
-        lr_model_path = os.path.join(MODEL_DIR, "logistic_regression.joblib")
-        if os.path.exists(lr_model_path):
-            self.lr_model = joblib.load(lr_model_path)
-
-        scaler_path = os.path.join(MODEL_DIR, "feature_scaler.joblib")
-        if os.path.exists(scaler_path):
-            self.scaler = joblib.load(scaler_path)
+        for attr, fname in [
+            ("dt_model", "decision_tree.joblib"),
+            ("lr_model", "logistic_regression.joblib"),
+            ("scaler", "feature_scaler.joblib"),
+        ]:
+            fpath = os.path.join(MODEL_DIR, fname)
+            if os.path.exists(fpath):
+                setattr(self, attr, joblib.load(fpath))
 
         self.is_loaded = True
+        self.save_active_workspace()
         print("[Backend] All datasets and models ready in memory!\n")
 
 
-# Global data loader instance
 db = DataLoader()
 
+if __name__ == "__main__":
+    print("=" * 60)
+    print("  Data Loader - Self Test")
+    print("=" * 60)
+    db.load_all()
+    print(f"Workspaces loaded: {list(db.workspaces.keys())}")
+    print("=" * 60)

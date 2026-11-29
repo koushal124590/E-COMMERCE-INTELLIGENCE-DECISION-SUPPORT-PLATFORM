@@ -1,0 +1,4 @@
+comparison,n_customers,only_model_a_hits,only_model_b_hits,diff_hit_rate_pp,paired_bootstrap_95_ci_low_pp,paired_bootstrap_95_ci_high_pp,mcnemar_chi2_cc,mcnemar_exact_p_value,significant_at_0_05
+Decision Tree vs Level 1 - Popularity,781,262,41,28.3,24.2,31.89,159.736,1.3975301646300027e-40,True
+Logistic Regression vs Level 1 - Popularity,781,247,34,27.27,23.69,30.99,159.9431,4.5437803548803847e-41,True
+Decision Tree vs Logistic Regression,781,50,42,1.02,-1.54,3.46,0.5326,0.465707445773062,False

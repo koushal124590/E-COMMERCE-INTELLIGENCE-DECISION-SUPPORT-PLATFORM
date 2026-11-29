@@ -3,15 +3,17 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Virtual environments
+# Virtual environments & secrets
 venv/
 env/
 .venv/
+.env
 
 # Large Datasets & Raw Data (Over GitHub file limits)
 *.xlsx
 *.parquet
 data/raw/
+data/uploads/
 data/processed/cleaned_transactions.csv
 data/processed/customer_transactions.csv
 data/processed/historical_transactions.csv
@@ -24,4 +26,5 @@ data/processed/ml_predictions.csv
 Thumbs.db
 .idea/
 .vscode/
+.ruff_cache/
 *.log

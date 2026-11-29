@@ -1,210 +1,128 @@
 """
-Data Preprocessing & Cleaning Module
+Data Preprocessing & Cleaning Script (Beginner-Friendly)
 E-Commerce Intelligence & Decision Support Platform
+
+What this file does:
+1. Loads the two Excel sheets from UCI Online Retail II.
+2. Removes duplicate rows and separates cancelled orders (Invoice starting with 'C' or Qty <= 0).
+3. Calculates TotalAmount = Quantity * UnitPrice.
+4. Builds simple customer and product summaries and saves clean files to data/processed/.
 """
 
 import os
-import time
-import pandas as pd
-import numpy as np
 
+import numpy as np
+import pandas as pd
 
 COLUMN_MAPPING = {
-    'Invoice': 'InvoiceNo',
-    'Price': 'UnitPrice',
-    'Customer ID': 'CustomerID'
+    "Invoice": "InvoiceNo",
+    "Price": "UnitPrice",
+    "Customer ID": "CustomerID",
 }
 
 
-def load_raw_data(file_path: str = os.path.join('data', 'raw', 'online_retail_II.xlsx')) -> pd.DataFrame:
-    """
-    Step 1: Load both Excel sheets from Online Retail II and combine them.
-    Standardizes column names and casts object columns to string to avoid mixed types.
-    """
-    print(f"[1/5] Loading raw sheets from: {file_path}")
-    t0 = time.time()
-    
-    df_2009 = pd.read_excel(file_path, sheet_name='Year 2009-2010')
-    df_2009.rename(columns=COLUMN_MAPPING, inplace=True)
-    print(f"  - Sheet 'Year 2009-2010' loaded: {df_2009.shape[0]:,} rows, {df_2009.shape[1]} columns")
+def load_raw_data(file_path: str = os.path.join("data", "raw", "online_retail_II.xlsx")) -> pd.DataFrame:
+    """Step 1: Load both Excel sheets and combine them into one table."""
+    print(f"[1/5] Loading Excel sheets from: {file_path}")
+    df_2009 = pd.read_excel(file_path, sheet_name="Year 2009-2010").rename(columns=COLUMN_MAPPING)
+    df_2010 = pd.read_excel(file_path, sheet_name="Year 2010-2011").rename(columns=COLUMN_MAPPING)
+    df = pd.concat([df_2009, df_2010], ignore_index=True)
 
-    df_2010 = pd.read_excel(file_path, sheet_name='Year 2010-2011')
-    df_2010.rename(columns=COLUMN_MAPPING, inplace=True)
-    print(f"  - Sheet 'Year 2010-2011' loaded: {df_2010.shape[0]:,} rows, {df_2010.shape[1]} columns")
+    # Convert text columns cleanly so numeric & letter codes don't clash
+    for col in ["InvoiceNo", "StockCode", "Description", "Country"]:
+        df[col] = df[col].astype(str).str.strip()
+    df["Description"] = df["Description"].replace({"nan": np.nan, "None": np.nan, "": np.nan})
 
-    df_combined = pd.concat([df_2009, df_2010], ignore_index=True)
-    
-    # Cast identifiers and descriptions to string to resolve mixed-type issues (e.g. C invoices and numeric stock codes)
-    df_combined['InvoiceNo'] = df_combined['InvoiceNo'].astype(str).str.strip()
-    df_combined['StockCode'] = df_combined['StockCode'].astype(str).str.strip()
-    df_combined['Description'] = df_combined['Description'].astype(str).str.strip()
-    df_combined['Country'] = df_combined['Country'].astype(str).str.strip()
-    
-    # Standardize missing description
-    df_combined['Description'] = df_combined['Description'].replace({'nan': np.nan, 'None': np.nan, '': np.nan})
-
-    elapsed = round(time.time() - t0, 2)
-    print(f"  -> Combined total: {df_combined.shape[0]:,} rows, {df_combined.shape[1]} columns in {elapsed}s")
-    return df_combined
-
-
-def audit_raw_data(df: pd.DataFrame) -> dict:
-    """
-    Step 2: Inspect data types, nulls, duplicates, and cancellations.
-    """
-    print("\n[2/5] Auditing Raw Dataset Health...")
-    total_rows = len(df)
-    null_counts = df.isnull().sum().to_dict()
-    duplicates = int(df.duplicated().sum())
-    cancellation_rows = int(df['InvoiceNo'].str.startswith('C').sum())
-    negative_qty = int((df['Quantity'] < 0).sum())
-    zero_or_neg_price = int((df['UnitPrice'] <= 0).sum())
-
-    audit_report = {
-        'total_rows': total_rows,
-        'null_counts': null_counts,
-        'duplicate_rows': duplicates,
-        'cancellation_invoices': cancellation_rows,
-        'negative_quantity_rows': negative_qty,
-        'zero_or_negative_price_rows': zero_or_neg_price
-    }
-
-    print(f"  - Total Records: {total_rows:,}")
-    print(f"  - Duplicate Rows: {duplicates:,}")
-    print(f"  - Invoices starting with 'C': {cancellation_rows:,}")
-    print(f"  - Negative Quantity rows: {negative_qty:,}")
-    print(f"  - Zero or Negative UnitPrice rows: {zero_or_neg_price:,}")
-    print(f"  - Missing CustomerID: {null_counts.get('CustomerID', 0):,} ({null_counts.get('CustomerID', 0)/total_rows*100:.2f}%)")
-    print(f"  - Missing Description: {null_counts.get('Description', 0):,}")
-    return audit_report
+    print(f"  Combined dataset: {len(df):,} rows")
+    return df
 
 
 def clean_dataset(df: pd.DataFrame):
-    """
-    Step 3: Clean and partition the dataset.
-    - Separates cancellations for dedicated cancellation analytics.
-    - Filters valid purchases (Quantity > 0 and UnitPrice > 0).
-    - Removes duplicate transaction lines.
-    - Formats InvoiceDate to datetime.
-    - Computes TotalAmount = Quantity * UnitPrice.
-    """
-    print("\n[3/5] Cleaning and Partitioning Transactions...")
-    
-    # 1. Deduplicate
-    df_dedup = df.drop_duplicates().copy()
-    print(f"  - Dropped duplicates: {len(df) - len(df_dedup):,} rows removed.")
+    """Step 2: Remove duplicates, separate cancellations, and keep valid purchases."""
+    print("[2/5] Cleaning data and separating cancellations...")
+    df = df.drop_duplicates().copy()
+    df["InvoiceDate"] = pd.to_datetime(df["InvoiceDate"])
 
-    # 2. Format InvoiceDate
-    df_dedup['InvoiceDate'] = pd.to_datetime(df_dedup['InvoiceDate'])
+    is_cancel = df["InvoiceNo"].str.startswith("C") | (df["Quantity"] < 0)
+    df_cancellations = df[is_cancel].copy()
+    df_cancellations["TotalAmount"] = (df_cancellations["Quantity"].abs() * df_cancellations["UnitPrice"]).round(2)
 
-    # 3. Identify Cancellations
-    is_cancellation = df_dedup['InvoiceNo'].str.startswith('C') | (df_dedup['Quantity'] < 0)
-    df_cancellations = df_dedup[is_cancellation].copy()
-    print(f"  - Isolated cancellations dataset: {len(df_cancellations):,} records.")
+    valid_mask = (~is_cancel) & (df["Quantity"] > 0) & (df["UnitPrice"] > 0)
+    df_cleaned = df[valid_mask].copy()
+    df_cleaned["TotalAmount"] = (df_cleaned["Quantity"] * df_cleaned["UnitPrice"]).round(2)
 
-    # 4. Filter Active Valid Purchases
-    valid_mask = (~is_cancellation) & (df_dedup['Quantity'] > 0) & (df_dedup['UnitPrice'] > 0)
-    df_cleaned = df_dedup[valid_mask].copy()
-
-    # 5. Compute TotalAmount
-    df_cleaned['TotalAmount'] = (df_cleaned['Quantity'] * df_cleaned['UnitPrice']).round(2)
-    df_cancellations['TotalAmount'] = (df_cancellations['Quantity'].abs() * df_cancellations['UnitPrice']).round(2)
-
-    print(f"  - Valid Cleaned Purchases: {len(df_cleaned):,} records.")
+    print(f"  Valid purchases: {len(df_cleaned):,} | Cancellations: {len(df_cancellations):,}")
     return df_cleaned, df_cancellations
 
 
 def create_customer_dataset(df_cleaned: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    Step 4: Prepare Customer-Specific Dataset and Customer Aggregations.
-    - Retains records where CustomerID is available (for ML & Customer Intelligence).
-    - Aggregates RFM metrics (Recency, Frequency, Monetary value).
-    """
-    print("\n[4/5] Building Customer Dataset & RFM Aggregations...")
-    
-    # Customer transaction lines
-    df_cust_trans = df_cleaned[df_cleaned['CustomerID'].notnull()].copy()
-    df_cust_trans['CustomerID'] = df_cust_trans['CustomerID'].astype(int)
-    print(f"  - Customer Transaction Records: {len(df_cust_trans):,} lines.")
+    """Step 3: Keep rows with a CustomerID and compute basic customer stats."""
+    print("[3/5] Building customer transaction & summary tables...")
+    df_cust = df_cleaned[df_cleaned["CustomerID"].notnull()].copy()
+    df_cust["CustomerID"] = df_cust["CustomerID"].astype(int)
 
-    # Customer Aggregations
-    ref_date = df_cust_trans['InvoiceDate'].max() + pd.Timedelta(days=1)
-    
-    customer_summary = df_cust_trans.groupby('CustomerID').agg(
-        total_spend=('TotalAmount', 'sum'),
-        total_quantity=('Quantity', 'sum'),
-        total_invoices=('InvoiceNo', 'nunique'),
-        unique_products=('StockCode', 'nunique'),
-        first_purchase=('InvoiceDate', 'min'),
-        last_purchase=('InvoiceDate', 'max'),
-        country=('Country', lambda s: s.mode().iloc[0] if not s.empty else 'Unknown')
+    ref_date = df_cust["InvoiceDate"].max() + pd.Timedelta(days=1)
+    summary = df_cust.groupby("CustomerID").agg(
+        total_spend=("TotalAmount", "sum"),
+        total_quantity=("Quantity", "sum"),
+        total_invoices=("InvoiceNo", "nunique"),
+        unique_products=("StockCode", "nunique"),
+        first_purchase=("InvoiceDate", "min"),
+        last_purchase=("InvoiceDate", "max"),
+        country=("Country", lambda s: s.mode().iloc[0] if not s.empty else "Unknown"),
     ).reset_index()
 
-    # RFM metrics
-    customer_summary['recency_days'] = (ref_date - customer_summary['last_purchase']).dt.days
-    customer_summary['tenure_days'] = (ref_date - customer_summary['first_purchase']).dt.days
-    customer_summary['avg_order_value'] = (customer_summary['total_spend'] / customer_summary['total_invoices']).round(2)
-    customer_summary['total_spend'] = customer_summary['total_spend'].round(2)
-
-    print(f"  - Unique Identified Customers: {len(customer_summary):,} profiles generated.")
-    return df_cust_trans, customer_summary
+    summary["recency_days"] = (ref_date - summary["last_purchase"]).dt.days
+    summary["tenure_days"] = (ref_date - summary["first_purchase"]).dt.days
+    summary["avg_order_value"] = (summary["total_spend"] / summary["total_invoices"]).round(2)
+    summary["total_spend"] = summary["total_spend"].round(2)
+    return df_cust, summary
 
 
 def create_product_dataset(df_cleaned: pd.DataFrame) -> pd.DataFrame:
-    """
-    Step 5: Prepare Product Aggregations.
-    - Aggregates product popularity, total units, total revenue, distinct buyers.
-    """
-    print("\n[5/5] Building Product Performance Dataset...")
-    
-    product_summary = df_cleaned.groupby('StockCode').agg(
-        description=('Description', lambda s: s.dropna().mode().iloc[0] if not s.dropna().empty else 'Unknown Product'),
-        total_quantity=('Quantity', 'sum'),
-        total_revenue=('TotalAmount', 'sum'),
-        total_invoices=('InvoiceNo', 'nunique'),
-        unique_customers=('CustomerID', lambda s: s.dropna().nunique()),
-        avg_unit_price=('UnitPrice', 'mean'),
-        min_unit_price=('UnitPrice', 'min'),
-        max_unit_price=('UnitPrice', 'max')
+    """Step 4: Summarize sales & prices for every product StockCode."""
+    print("[4/5] Building product summary table...")
+    summary = df_cleaned.groupby("StockCode").agg(
+        description=("Description", lambda s: s.dropna().mode().iloc[0] if not s.dropna().empty else "Unknown Product"),
+        total_quantity=("Quantity", "sum"),
+        total_revenue=("TotalAmount", "sum"),
+        total_invoices=("InvoiceNo", "nunique"),
+        unique_customers=("CustomerID", lambda s: s.dropna().nunique()),
+        avg_unit_price=("UnitPrice", "mean"),
     ).reset_index()
 
-    product_summary['total_revenue'] = product_summary['total_revenue'].round(2)
-    product_summary['avg_unit_price'] = product_summary['avg_unit_price'].round(2)
-    
-    # Filter out anomalous zero-sales products
-    product_summary = product_summary.sort_values(by='total_revenue', ascending=False)
-    print(f"  - Unique Catalog Products: {len(product_summary):,} items cataloged.")
-    return product_summary
+    summary["total_revenue"] = summary["total_revenue"].round(2)
+    summary["avg_unit_price"] = summary["avg_unit_price"].round(2)
+    return summary.sort_values("total_revenue", ascending=False)
 
 
-def save_processed_files(df_cleaned: pd.DataFrame,
-                         df_cust_trans: pd.DataFrame,
-                         df_cancellations: pd.DataFrame,
-                         customer_summary: pd.DataFrame,
-                         product_summary: pd.DataFrame,
-                         processed_dir: str = os.path.join('data', 'processed')):
-    """
-    Save all processed datasets in CSV and fast Parquet formats.
-    """
+def save_processed_files(
+    df_cleaned: pd.DataFrame,
+    df_cust_trans: pd.DataFrame,
+    df_cancellations: pd.DataFrame,
+    customer_summary: pd.DataFrame,
+    product_summary: pd.DataFrame,
+    processed_dir: str = os.path.join("data", "processed"),
+):
+    """Step 5: Save cleaned CSV and Parquet files to data/processed/."""
     os.makedirs(processed_dir, exist_ok=True)
-    print(f"\n[Saving Datasets to {processed_dir}]...")
-
-    files = {
-        'cleaned_transactions': df_cleaned,
-        'customer_transactions': df_cust_trans,
-        'cancellations': df_cancellations,
-        'customer_data': customer_summary,
-        'product_data': product_summary
+    print(f"[5/5] Saving clean files to {processed_dir}...")
+    outputs = {
+        "cleaned_transactions": df_cleaned,
+        "customer_transactions": df_cust_trans,
+        "cancellations": df_cancellations,
+        "customer_data": customer_summary,
+        "product_data": product_summary,
     }
+    for name, table in outputs.items():
+        table.to_csv(os.path.join(processed_dir, f"{name}.csv"), index=False)
+        table.to_parquet(os.path.join(processed_dir, f"{name}.parquet"), index=False)
+        print(f"  [OK] {name} ({len(table):,} rows)")
 
-    for name, data in files.items():
-        csv_path = os.path.join(processed_dir, f"{name}.csv")
-        parquet_path = os.path.join(processed_dir, f"{name}.parquet")
-        
-        # Save CSV
-        data.to_csv(csv_path, index=False)
-        # Save Parquet for high-speed app loading
-        data.to_parquet(parquet_path, index=False)
-        print(f"  [OK] Saved: {name}.csv & {name}.parquet ({len(data):,} rows)")
 
-    print("\n[SUCCESS] All clean datasets successfully persisted.")
+if __name__ == "__main__":
+    raw = load_raw_data()
+    cleaned, cancels = clean_dataset(raw)
+    cust_trans, cust_sum = create_customer_dataset(cleaned)
+    prod_sum = create_product_dataset(cleaned)
+    save_processed_files(cleaned, cust_trans, cancels, cust_sum, prod_sum)

@@ -21,6 +21,7 @@ What it does:
 import os
 import sys
 import time
+
 import pandas as pd
 from sqlalchemy import text
 
@@ -29,9 +30,13 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from backend.database.config import get_engine, check_db_connection, DATABASE_URL
+from backend.database.config import (
+    DATABASE_URL,
+    check_db_connection,
+    get_engine,
+    get_session_factory,
+)
 from backend.database.models import Base, Customer, Product, Recommendation
-from backend.database.config import get_session_factory
 
 DATA_DIR = os.path.join(BASE_DIR, "data", "processed")
 
@@ -187,7 +192,7 @@ def run_migration():
         print(f"\n[SUCCESS] Migration completed in {elapsed}s!")
         return True
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         session.rollback()
         print(f"\n[ERROR] Migration failed: {e}")
         return False
