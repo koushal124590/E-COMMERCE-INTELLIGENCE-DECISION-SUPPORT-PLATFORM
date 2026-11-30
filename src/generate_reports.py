@@ -250,7 +250,7 @@ def _styled_table(rows: list, col_widths: list) -> Table:
     return table
 
 
-def build_pdf_report(customers_df, products_df, metrics_df) -> str:
+def build_pdf_report(customers_df, products_df, metrics_df, include_uci_chart: bool = True) -> str:
     """Generate a clean executive PDF report for academic/management review."""
     out_pdf = os.path.join(REPORTS_DIR, "EcomIQ_Executive_Report.pdf")
     doc = SimpleDocTemplate(
@@ -350,9 +350,9 @@ def build_pdf_report(customers_df, products_df, metrics_df) -> str:
         elements.append(ml_table)
         elements.append(Spacer(1, 12))
 
-    # 4. Embed Official Evaluation Chart if available
+    # 4. Embed Official Evaluation Chart if available (UCI mode only to keep custom PDF lean & accurate)
     chart_path = os.path.join(FIGURES_DIR, "model_comparison_hit_rate.png")
-    if os.path.exists(chart_path):
+    if include_uci_chart and os.path.exists(chart_path):
         elements.append(Paragraph("4. Model Hit-Rate@5 Visual Benchmark", h2_style))
         elements.append(Image(chart_path, width=6.3 * inch, height=3.3 * inch))
 
@@ -372,7 +372,7 @@ def generate_from_dataframes(customers_df: pd.DataFrame, products_df: pd.DataFra
     else:
         metrics_df = pd.read_csv(os.path.join(OUTPUTS_DIR, "model_evaluation_metrics.csv"))
     html_path = build_plotly_report(cust_copy, products_df, metrics_df, overview_data)
-    pdf_path = build_pdf_report(cust_copy, products_df, metrics_df)
+    pdf_path = build_pdf_report(cust_copy, products_df, metrics_df, include_uci_chart=(custom_models is None))
     return html_path, pdf_path
 
 

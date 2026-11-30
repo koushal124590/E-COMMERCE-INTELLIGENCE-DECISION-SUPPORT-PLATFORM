@@ -60,6 +60,7 @@ class DataLoader:
 
         # Isolated workspace store: {workspace_id: state_dict}
         self.workspaces: dict[str, dict] = {}
+        self.reports_dirty = False
         self.is_loaded = False
 
     def save_active_workspace(self):
