@@ -191,7 +191,27 @@ class DatasetService:
                     except Exception as err:  # noqa: BLE001
                         last_err = err
             raise ValueError(f"Unable to read .csv file: {last_err}") from last_err
-        if ext in [".xlsx", ".xls"]:
+        if ext == ".xlsx":
+            try:
+                import openpyxl
+
+                wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+                frames = []
+                for sheet_name in wb.sheetnames:
+                    ws = wb[sheet_name]
+                    rows_iter = ws.iter_rows(values_only=True)
+                    header = next(rows_iter, None)
+                    if not header:
+                        continue
+                    cols = [str(c) if c is not None else f"col_{i}" for i, c in enumerate(header)]
+                    frames.append(pd.DataFrame(rows_iter, columns=cols))
+                wb.close()
+                if not frames:
+                    return pd.DataFrame()
+                return pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
+            except Exception as err:
+                raise ValueError(f"Unable to read {ext} file: {err}") from err
+        if ext == ".xls":
             try:
                 xl = pd.ExcelFile(io.BytesIO(content))
                 frames = [xl.parse(sheet) for sheet in xl.sheet_names]
@@ -243,15 +263,17 @@ class DatasetService:
 
         # Build historical features strictly from < split_ts
         hist_cust, hist_prod, hist_cp = _compute_feature_tables(hist_df, split_ts)
-        # Keep live web retraining fast & under Render 512 MB RAM ceiling
+        # Keep live web retraining fast & safely inside Render's 512 MB RAM ceiling
         train_eligible = eligible
-        if len(train_eligible) > 250:
+        if len(train_eligible) > 150:
             rng = np.random.default_rng(RANDOM_SEED)
-            train_eligible = sorted(int(x) for x in rng.choice(train_eligible, size=250, replace=False))
-        pool_size = min(150 if len(train_eligible) > 120 else 300, len(hist_prod))
+            train_eligible = sorted(int(x) for x in rng.choice(train_eligible, size=150, replace=False))
+        pool_size = min(100 if len(train_eligible) > 80 else 250, len(hist_prod))
         product_pool = hist_prod.sort_values("total_orders", ascending=False).head(pool_size)["StockCode"].tolist()
 
         pairs, feature_cols = _build_pair_matrix(train_eligible, product_pool, hist_cust, hist_prod, hist_cp, eval_df)
+        del hist_df, hist_cust, hist_prod, hist_cp
+        gc.collect()
 
         # Split eligible customers 70% Train / 30% Held-Out Test
         _, test_custs = train_test_split(train_eligible, test_size=0.30, random_state=RANDOM_SEED)
@@ -403,11 +425,9 @@ class DatasetService:
         if not db.is_loaded:
             db.load_all()
 
-        raw_df = DatasetService.parse_uploaded_file(filename, content)
-        if len(raw_df) == 0:
+        df = _standardize_columns(DatasetService.parse_uploaded_file(filename, content))
+        if len(df) == 0:
             raise ValueError("Uploaded dataset contains zero rows.")
-
-        df = _standardize_columns(raw_df.copy())
 
         required = ["InvoiceNo", "StockCode", "Quantity", "InvoiceDate", "CustomerID"]
         missing = [c for c in required if c not in df.columns]
@@ -462,6 +482,8 @@ class DatasetService:
         cancel_mask = df["InvoiceNo"].str.upper().str.startswith("C") | (df["Quantity"] <= 0)
         cancels = df[cancel_mask].copy()
         valid = df[(~cancel_mask) & (df["UnitPrice"] > 0) & (df["TotalAmount"] > 0)].copy()
+        del df
+        gc.collect()
 
         if len(valid) == 0:
             raise ValueError("No valid positive transactions remained after cleaning cancellations and invalid values.")
@@ -488,7 +510,7 @@ class DatasetService:
         live_snapshots = DatasetService._build_live_snapshots(
             valid, cancels, cust_agg, prod_agg, top5, training_res["evaluation_summary"]
         )
-        del raw_df, df, valid, cancels
+        del valid, cancels
         gc.collect()
 
         # Activate workspace in DataLoader & save cleanly into workspace store

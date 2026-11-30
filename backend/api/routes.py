@@ -115,7 +115,7 @@ def get_model_benchmarks():
 
 
 @router.post("/dataset/upload", tags=["Live Dataset"])
-async def upload_dataset(
+def upload_dataset(
     file: Annotated[UploadFile, File()],
     business_name: Annotated[str | None, Form()] = None,
 ):
@@ -123,7 +123,7 @@ async def upload_dataset(
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file selected.")
 
-    content = await file.read()
+    content = file.file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
