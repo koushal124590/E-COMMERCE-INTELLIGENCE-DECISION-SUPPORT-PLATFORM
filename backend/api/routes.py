@@ -17,7 +17,6 @@ from backend.database.data_loader import db
 from backend.services.analytics_service import AnalyticsService
 from backend.services.dataset_service import DatasetService
 from backend.services.recommendation_service import RecommendationService
-from src.generate_reports import generate_all, generate_from_dataframes
 
 router = APIRouter()
 
@@ -130,13 +129,19 @@ async def upload_dataset(
 
     try:
         summary = DatasetService.process_and_activate(file.filename, content, business_name=business_name)
+        del content
         if db.customers_df is not None and db.products_df is not None:
-            generate_from_dataframes(
-                db.customers_df,
-                db.products_df,
-                db.live_snapshots.get("overview", {}),
-                custom_models=summary["evaluation"].get("models", []),
-            )
+            try:
+                from src.generate_reports import generate_from_dataframes
+
+                generate_from_dataframes(
+                    db.customers_df,
+                    db.products_df,
+                    db.live_snapshots.get("overview", {}),
+                    custom_models=summary["evaluation"].get("models", []),
+                )
+            except Exception as report_err:  # noqa: BLE001
+                print(f"[Reports] Notice: skipped live report regeneration ({report_err})")
         return summary
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
@@ -147,6 +152,8 @@ async def upload_dataset(
 @router.post("/dataset/reset", tags=["Live Dataset"])
 def reset_dataset():
     """Switch back to default UCI Online Retail II workspace and regenerate default reports."""
+    from src.generate_reports import generate_all
+
     res = DatasetService.reset_to_default()
     generate_all()
     return res
@@ -164,15 +171,20 @@ def select_workspace(workspace_id: str):
     res = DatasetService.select_workspace(workspace_id)
     if res is None:
         raise HTTPException(status_code=404, detail=f"Workspace '{workspace_id}' not found.")
-    if db.dataset_mode == "custom" and db.customers_df is not None and db.products_df is not None:
-        generate_from_dataframes(
-            db.customers_df,
-            db.products_df,
-            db.live_snapshots.get("overview", {}),
-            custom_models=(db.custom_evaluation or {}).get("models", []),
-        )
-    else:
-        generate_all()
+    try:
+        from src.generate_reports import generate_all, generate_from_dataframes
+
+        if db.dataset_mode == "custom" and db.customers_df is not None and db.products_df is not None:
+            generate_from_dataframes(
+                db.customers_df,
+                db.products_df,
+                db.live_snapshots.get("overview", {}),
+                custom_models=(db.custom_evaluation or {}).get("models", []),
+            )
+        else:
+            generate_all()
+    except Exception as report_err:  # noqa: BLE001
+        print(f"[Reports] Notice: skipped report regeneration on switch ({report_err})")
     return res
 
 

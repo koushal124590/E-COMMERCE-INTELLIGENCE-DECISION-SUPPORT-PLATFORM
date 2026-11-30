@@ -63,7 +63,12 @@ class DataLoader:
         self.is_loaded = False
 
     def save_active_workspace(self):
-        """Snapshot current workspace pointers into isolated registry."""
+        """Snapshot current workspace pointers into isolated registry (capped for low-RAM hosts)."""
+        if self.workspace_id != "default" and self.workspace_id not in self.workspaces:
+            custom_keys = [k for k in self.workspaces if k != "default"]
+            while len(custom_keys) >= 3:
+                oldest = custom_keys.pop(0)
+                self.workspaces.pop(oldest, None)
         self.workspaces[self.workspace_id] = {
             "workspace_id": self.workspace_id,
             "dataset_mode": self.dataset_mode,

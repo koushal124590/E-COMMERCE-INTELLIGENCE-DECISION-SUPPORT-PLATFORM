@@ -14,6 +14,7 @@ What this module does for ANY uploaded business dataset (.csv or .xlsx):
 7. Stores each business in an isolated in-memory workspace without mixing data.
 """
 
+import gc
 import io
 import os
 import re
@@ -182,10 +183,13 @@ class DatasetService:
         if ext == ".csv":
             last_err = None
             for enc in ("utf-8-sig", "utf-8", "cp1252", "latin1"):
-                try:
-                    return pd.read_csv(io.BytesIO(content), encoding=enc, sep=None, engine="python")
-                except Exception as err:  # noqa: BLE001
-                    last_err = err
+                for kw in ({"encoding": enc}, {"encoding": enc, "sep": ";"}, {"encoding": enc, "sep": None, "engine": "python"}):
+                    try:
+                        df_parsed = pd.read_csv(io.BytesIO(content), **kw)
+                        if len(df_parsed.columns) > 1 or kw.get("engine") == "python":
+                            return df_parsed
+                    except Exception as err:  # noqa: BLE001
+                        last_err = err
             raise ValueError(f"Unable to read .csv file: {last_err}") from last_err
         if ext in [".xlsx", ".xls"]:
             try:
@@ -239,12 +243,12 @@ class DatasetService:
 
         # Build historical features strictly from < split_ts
         hist_cust, hist_prod, hist_cp = _compute_feature_tables(hist_df, split_ts)
-        # Keep live web retraining responsive on massive uploaded files
+        # Keep live web retraining fast & under Render 512 MB RAM ceiling
         train_eligible = eligible
-        if len(train_eligible) > 600:
+        if len(train_eligible) > 250:
             rng = np.random.default_rng(RANDOM_SEED)
-            train_eligible = sorted(int(x) for x in rng.choice(train_eligible, size=600, replace=False))
-        pool_size = min(250 if len(train_eligible) > 200 else 500, len(hist_prod))
+            train_eligible = sorted(int(x) for x in rng.choice(train_eligible, size=250, replace=False))
+        pool_size = min(150 if len(train_eligible) > 120 else 300, len(hist_prod))
         product_pool = hist_prod.sort_values("total_orders", ascending=False).head(pool_size)["StockCode"].tolist()
 
         pairs, feature_cols = _build_pair_matrix(train_eligible, product_pool, hist_cust, hist_prod, hist_cp, eval_df)
@@ -297,6 +301,7 @@ class DatasetService:
 
         test_df["lr_prob"] = lr_probs
         test_df["dt_prob"] = dt_probs
+        grouped_test = {int(cid): grp for cid, grp in test_df.groupby("CustomerID")}
 
         def eval_ranking(model_name: str, probs_col: str | None, clf_preds=None, clf_probs=None):
             hits = 0
@@ -306,7 +311,8 @@ class DatasetService:
                 if probs_col is None:
                     picks = top5_pop
                 else:
-                    picks = test_df[test_df["CustomerID"] == cid].sort_values(probs_col, ascending=False).head(5)["StockCode"].tolist()
+                    cgrp = grouped_test.get(int(cid))
+                    picks = cgrp.sort_values(probs_col, ascending=False).head(5)["StockCode"].tolist() if cgrp is not None else []
                 matched = len(set(picks) & actual)
                 if matched > 0:
                     hits += 1
@@ -477,9 +483,13 @@ class DatasetService:
         # Priority 1 & 2: Retrain and evaluate models specifically on this uploaded business
         training_res = DatasetService._train_and_evaluate_business(valid)
 
+        valid_count = len(valid)
+        cancel_count = len(cancels)
         live_snapshots = DatasetService._build_live_snapshots(
             valid, cancels, cust_agg, prod_agg, top5, training_res["evaluation_summary"]
         )
+        del raw_df, df, valid, cancels
+        gc.collect()
 
         # Activate workspace in DataLoader & save cleanly into workspace store
         db.workspace_id = workspace_id
@@ -509,8 +519,8 @@ class DatasetService:
             "dataset_name": db.dataset_name,
             "uploaded_at": db.uploaded_at,
             "duplicates_removed": int(duplicates_removed),
-            "valid_transactions": len(valid),
-            "cancelled_lines": len(cancels),
+            "valid_transactions": valid_count,
+            "cancelled_lines": cancel_count,
             "total_customers": len(cust_agg),
             "total_products": len(prod_agg),
             "total_orders": int(cust_agg["total_orders"].sum()),
@@ -597,12 +607,22 @@ class DatasetService:
         overview_payload = {"historical": samples, "evaluation": samples, "all": samples}
 
         sku_details: dict[str, Any] = {}
-        tx_monthly_sku = tx.groupby(["StockCode", "month"])["TotalAmount"].sum()
-        tx_buyers_sku = tx.groupby("StockCode")["CustomerID"].unique()
-        for sku in prod_agg["StockCode"]:
-            m_dict = tx_monthly_sku.loc[sku].round(2).to_dict() if sku in tx_monthly_sku.index else {}
-            buyers_list = [int(b) for b in tx_buyers_sku.loc[sku][:100]] if sku in tx_buyers_sku.index else []
-            sku_details[sku] = {"monthly": m_dict, "basket": 0.0, "related": [], "buyers": buyers_list}
+        monthly_by_sku: dict[str, dict[str, float]] = {}
+        for (sku, mo), val in tx.groupby(["StockCode", "month"])["TotalAmount"].sum().round(2).items():
+            monthly_by_sku.setdefault(str(sku), {})[str(mo)] = float(val)
+        buyers_by_sku = {
+            str(sku): [int(b) for b in arr[:100]]
+            for sku, arr in tx.groupby("StockCode")["CustomerID"].unique().items()
+        }
+        for sku in prod_agg["StockCode"].astype(str):
+            sku_details[sku] = {
+                "monthly": monthly_by_sku.get(sku, {}),
+                "basket": 0.0,
+                "related": [],
+                "buyers": buyers_by_sku.get(sku, []),
+            }
+        del tx, canc
+        gc.collect()
 
         audit_payload = {
             "test_customers": evaluation_summary.get("test_customers", len(cust_agg)),
