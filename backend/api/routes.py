@@ -123,14 +123,27 @@ def upload_dataset(
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file selected.")
 
-    content = file.file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-    if os.getenv("RENDER") and len(content) > 25 * 1024 * 1024:
+    max_bytes = 25 * 1024 * 1024 if os.getenv("RENDER") else 150 * 1024 * 1024
+    if file.size is not None and file.size > max_bytes:
         raise HTTPException(
             status_code=413,
             detail="Uploaded file exceeds 25 MB free-tier memory limit. Please upload a smaller CSV/Excel extract.",
         )
+
+    chunks: list[bytes] = []
+    total_bytes = 0
+    while chunk := file.file.read(1024 * 1024):
+        total_bytes += len(chunk)
+        if total_bytes > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail="Uploaded file exceeds 25 MB free-tier memory limit. Please upload a smaller CSV/Excel extract.",
+            )
+        chunks.append(chunk)
+    content = b"".join(chunks)
+    del chunks
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
     try:
         summary = DatasetService.process_and_activate(file.filename, content, business_name=business_name)

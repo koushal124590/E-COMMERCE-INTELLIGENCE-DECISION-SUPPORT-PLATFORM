@@ -109,7 +109,13 @@ async function postJson(path,options,fallbackError){
   }
   const raw=await response.text();
   let payload={};
-  if(raw){try{payload=JSON.parse(raw)}catch{payload={detail:raw.slice(0,220)}}}
+  if(raw){
+    if(/<(!doctype|html)/i.test(raw)){
+      payload={detail:'Server error (HTTP '+response.status+'): the backend restarted or exceeded memory/time while processing this file.'};
+    }else{
+      try{payload=JSON.parse(raw)}catch{payload={detail:raw.slice(0,220)}}
+    }
+  }
   if(!response.ok) throw Error(payload.detail||fallbackError+' ('+response.status+').');
   clearSnapshots();
   await health();

@@ -23,6 +23,11 @@ import os
 import sys
 from contextlib import asynccontextmanager
 
+# Clamp BLAS/OpenMP thread pools before NumPy/Scikit-Learn import to prevent
+# multi-core thread arena OOM spikes on 512 MB containers (e.g., Render Free Tier).
+for _env_key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_env_key, "1")
+
 # -----------------------------------------------------------------------------
 # STEP 1: Add Project Root to Python Path
 # -----------------------------------------------------------------------------

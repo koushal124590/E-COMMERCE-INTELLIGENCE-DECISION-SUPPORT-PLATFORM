@@ -1,6 +1,10 @@
 """Unified ASGI entrypoint (`uvicorn frontend.app:app --port 8000` or `python frontend/app.py`)."""
+import os
 import sys
 from pathlib import Path
+
+for _env_key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_env_key, "1")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
