@@ -47,6 +47,7 @@ export async function systemView(){
  `<section class="panel">${panelHead('Upload live retail dataset','Validates, cleans, retrains & evaluates custom models for each uploaded business',`<span class="badge ${isCustom?'blue':'green'}">${isCustom?'Business Workspace: '+esc(connection.datasetName):'Default UCI Dataset'}</span>`)}
    <div class="inner">
      ${stats([['Active workspace',connection.workspaceId||'default'],['Active dataset',connection.datasetName||'UCI Online Retail II (Default)'],['Recommendation engine',connection.mlActivated?(connection.activeEngine||'decision_tree'):'popularity (fallback)'],['Uploaded at',connection.uploadedAt||'Built-in dataset']])}
+     ${!connection.online?'<p class="panel-note" style="margin-top:12px"><strong>Backend offline (snapshot mode):</strong> Live dataset upload and ML retraining require the Python FastAPI backend server running.</p>':''}
      <div class="actions" style="margin-top:14px">
        <button class="btn primary" data-action="open-upload">${icon('upload',15)}Upload CSV / Excel</button>
        <button class="btn" data-action="sample-csv">${icon('download',15)}Download sample CSV</button>

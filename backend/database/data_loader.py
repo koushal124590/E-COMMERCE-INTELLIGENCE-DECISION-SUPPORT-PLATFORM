@@ -159,7 +159,10 @@ class DataLoader:
         ]:
             fpath = os.path.join(MODEL_DIR, fname)
             if os.path.exists(fpath):
-                setattr(self, attr, joblib.load(fpath))
+                try:
+                    setattr(self, attr, joblib.load(fpath))
+                except Exception as err:  # noqa: BLE001
+                    print(f"  [Warning] Could not load {fname}: {err}")
 
         self.is_loaded = True
         self.save_active_workspace()

@@ -20,6 +20,9 @@ async function request(path){
 }
 export async function health(){
   const start=performance.now();
+  if(location.protocol==='https:'&&!['localhost','127.0.0.1'].includes(location.hostname)&&apiOrigin.startsWith('http://localhost')){
+    connection.online=false;connection.latency=null;connection.checked=new Date();connection.source='Project snapshot';return;
+  }
   try{
     const h=await request('health');
     connection.online=h.status==='healthy';
@@ -97,34 +100,34 @@ export async function recs(id,model){
   const result=await api('recommendations/'+encodeURIComponent(id)+'?model='+model,()=>savedRecs(id,model));
   return model==='popularity'&&!/popular/i.test(result.model_used)?savedRecs(id,model):result;
 }
+async function postJson(path,options,fallbackError){
+  let response;
+  try{
+    response=await fetch(apiOrigin+'/api/'+path,{method:'POST',...options});
+  }catch{
+    throw Error('Cannot reach the EcomIQ FastAPI backend at '+apiOrigin+'. Make sure the Python server is running.');
+  }
+  const raw=await response.text();
+  let payload={};
+  if(raw){try{payload=JSON.parse(raw)}catch{payload={detail:raw.slice(0,220)}}}
+  if(!response.ok) throw Error(payload.detail||fallbackError+' ('+response.status+').');
+  clearSnapshots();
+  await health();
+  return payload;
+}
 export async function uploadDataset(file,businessName=''){
   const form=new FormData();
   form.append('file',file);
   if(businessName.trim()) form.append('business_name',businessName.trim());
-  const response=await fetch(apiOrigin+'/api/dataset/upload',{method:'POST',body:form});
-  const payload=await response.json();
-  if(!response.ok) throw Error(payload.detail||'Dataset upload failed ('+response.status+').');
-  clearSnapshots();
-  await health();
-  return payload;
+  return postJson('dataset/upload',{body:form},'Dataset upload failed');
 }
 export async function listWorkspaces(){
   const res = await api('workspaces',async()=>({active_workspace:'default',workspaces:[]}));
   return res || {active_workspace:'default',workspaces:[]};
 }
 export async function selectWorkspace(workspaceId){
-  const response=await fetch(apiOrigin+'/api/workspaces/select/'+encodeURIComponent(workspaceId),{method:'POST'});
-  const payload=await response.json();
-  if(!response.ok) throw Error(payload.detail||'Failed to switch workspace.');
-  clearSnapshots();
-  await health();
-  return payload;
+  return postJson('workspaces/select/'+encodeURIComponent(workspaceId),{},'Failed to switch workspace');
 }
 export async function resetDataset(){
-  const response=await fetch(apiOrigin+'/api/dataset/reset',{method:'POST'});
-  const payload=await response.json();
-  if(!response.ok) throw Error(payload.detail||'Failed to reset dataset.');
-  clearSnapshots();
-  await health();
-  return payload;
+  return postJson('dataset/reset',{},'Failed to reset dataset');
 }

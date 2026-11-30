@@ -40,28 +40,37 @@ MIN_MULTI_PERIOD_CUSTOMERS = 10
 RANDOM_SEED = 42
 
 COLUMN_ALIASES = {
-    "InvoiceNo": ["invoiceno", "invoice_no", "invoice", "orderid", "order_id", "transaction_id"],
-    "StockCode": ["stockcode", "stock_code", "sku", "product_id", "productid", "item_id"],
-    "Description": ["description", "product_name", "product", "item_name", "name", "title"],
-    "Quantity": ["quantity", "qty", "units", "count"],
-    "InvoiceDate": ["invoicedate", "invoice_date", "order_date", "date", "timestamp", "purchased_at"],
-    "UnitPrice": ["unitprice", "unit_price", "price", "item_price"],
-    "TotalAmount": ["totalamount", "total_amount", "total", "amount", "revenue"],
-    "CustomerID": ["customerid", "customer_id", "userid", "user_id", "client_id"],
-    "Country": ["country", "region", "market", "location"],
+    "InvoiceNo": ["invoiceno", "invoice_no", "invoice no", "invoice", "invoicenumber", "invoice_number", "orderid", "order_id", "order id", "orderno", "order_no", "transaction_id", "transaction id", "trans_id"],
+    "StockCode": ["stockcode", "stock_code", "stock code", "sku", "sku_id", "product_id", "product id", "productid", "item_id", "item id", "itemcode", "product_code"],
+    "Description": ["description", "product_name", "product name", "product", "item_name", "item name", "item_description", "name", "title", "category"],
+    "Quantity": ["quantity", "qty", "units", "count", "item_qty"],
+    "InvoiceDate": ["invoicedate", "invoice_date", "invoice date", "order_date", "order date", "date", "timestamp", "purchased_at", "transaction_date"],
+    "UnitPrice": ["unitprice", "unit_price", "unit price", "price", "item_price", "item price", "unit_cost"],
+    "TotalAmount": ["totalamount", "total_amount", "total amount", "total_price", "total price", "total", "amount", "revenue", "sales", "line_total"],
+    "CustomerID": ["customerid", "customer_id", "customer id", "cust_id", "userid", "user_id", "user id", "client_id", "client id", "buyer_id"],
+    "Country": ["country", "region", "market", "location", "state"],
 }
 
 
 def _standardize_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Rename uploaded columns using flexible case-insensitive aliases."""
-    lower_to_actual = {str(col).strip().lower(): col for col in df.columns}
+    """Rename uploaded columns using flexible case/space/underscore-insensitive aliases."""
+    normalized_to_actual: dict[str, str] = {}
+    for col in df.columns:
+        clean_col = str(col).strip().lower()
+        normalized_to_actual.setdefault(clean_col, col)
+        normalized_to_actual.setdefault(re.sub(r"[\s_\-]+", "", clean_col), col)
+
     rename_map = {}
     for canonical, aliases in COLUMN_ALIASES.items():
         if canonical in df.columns:
             continue
         for alias in aliases:
-            if alias in lower_to_actual:
-                rename_map[lower_to_actual[alias]] = canonical
+            compact_alias = re.sub(r"[\s_\-]+", "", alias)
+            if alias in normalized_to_actual:
+                rename_map[normalized_to_actual[alias]] = canonical
+                break
+            if compact_alias in normalized_to_actual:
+                rename_map[normalized_to_actual[compact_alias]] = canonical
                 break
     return df.rename(columns=rename_map) if rename_map else df
 
@@ -170,13 +179,21 @@ class DatasetService:
     def parse_uploaded_file(filename: str, content: bytes) -> pd.DataFrame:
         """Read uploaded CSV or Excel bytes into a raw pandas DataFrame."""
         ext = os.path.splitext(filename.lower())[1]
-        try:
-            if ext == ".csv":
-                return pd.read_csv(io.BytesIO(content))
-            if ext in [".xlsx", ".xls"]:
-                return pd.read_excel(io.BytesIO(content))
-        except Exception as err:
-            raise ValueError(f"Unable to read {ext or 'uploaded'} file: {err}") from err
+        if ext == ".csv":
+            last_err = None
+            for enc in ("utf-8-sig", "utf-8", "cp1252", "latin1"):
+                try:
+                    return pd.read_csv(io.BytesIO(content), encoding=enc, sep=None, engine="python")
+                except Exception as err:  # noqa: BLE001
+                    last_err = err
+            raise ValueError(f"Unable to read .csv file: {last_err}") from last_err
+        if ext in [".xlsx", ".xls"]:
+            try:
+                xl = pd.ExcelFile(io.BytesIO(content))
+                frames = [xl.parse(sheet) for sheet in xl.sheet_names]
+                return pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
+            except Exception as err:
+                raise ValueError(f"Unable to read {ext} file: {err}") from err
         raise ValueError("Unsupported file format. Please upload a .csv or .xlsx file.")
 
     @staticmethod
@@ -222,13 +239,18 @@ class DatasetService:
 
         # Build historical features strictly from < split_ts
         hist_cust, hist_prod, hist_cp = _compute_feature_tables(hist_df, split_ts)
-        pool_size = min(500, len(hist_prod))
+        # Keep live web retraining responsive on massive uploaded files
+        train_eligible = eligible
+        if len(train_eligible) > 600:
+            rng = np.random.default_rng(RANDOM_SEED)
+            train_eligible = sorted(int(x) for x in rng.choice(train_eligible, size=600, replace=False))
+        pool_size = min(250 if len(train_eligible) > 200 else 500, len(hist_prod))
         product_pool = hist_prod.sort_values("total_orders", ascending=False).head(pool_size)["StockCode"].tolist()
 
-        pairs, feature_cols = _build_pair_matrix(eligible, product_pool, hist_cust, hist_prod, hist_cp, eval_df)
+        pairs, feature_cols = _build_pair_matrix(train_eligible, product_pool, hist_cust, hist_prod, hist_cp, eval_df)
 
         # Split eligible customers 70% Train / 30% Held-Out Test
-        _, test_custs = train_test_split(eligible, test_size=0.30, random_state=RANDOM_SEED)
+        _, test_custs = train_test_split(train_eligible, test_size=0.30, random_state=RANDOM_SEED)
         train_df = pairs[~pairs["CustomerID"].isin(test_custs)]
         test_df = pairs[pairs["CustomerID"].isin(test_custs)].copy()
 
@@ -406,8 +428,16 @@ class DatasetService:
         df["Country"] = df["Country"].fillna("Unknown").astype(str).str.strip()
 
         df["Quantity"] = pd.to_numeric(df["Quantity"], errors="coerce")
-        df["CustomerID"] = pd.to_numeric(df["CustomerID"], errors="coerce")
-        df["InvoiceDate"] = pd.to_datetime(df["InvoiceDate"], errors="coerce")
+        raw_cust_non_null = df["CustomerID"].notna()
+        numeric_cust = pd.to_numeric(df["CustomerID"], errors="coerce")
+        if raw_cust_non_null.any() and numeric_cust.notna().sum() == 0:
+            # Support alphanumeric customer IDs (e.g., CUST-101) cleanly by mapping to stable integers
+            cust_str = df["CustomerID"].where(raw_cust_non_null).astype(str).str.strip()
+            codes, _ = pd.factorize(cust_str, sort=True)
+            df["CustomerID"] = np.where(codes >= 0, codes + 10000, np.nan)
+        else:
+            df["CustomerID"] = numeric_cust
+        df["InvoiceDate"] = pd.to_datetime(df["InvoiceDate"], errors="coerce", format="mixed")
 
         if "UnitPrice" in df.columns:
             df["UnitPrice"] = pd.to_numeric(df["UnitPrice"], errors="coerce")

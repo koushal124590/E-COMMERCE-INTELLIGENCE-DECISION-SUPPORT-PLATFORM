@@ -102,7 +102,7 @@ function overviewAction(action){
 const reportFiles={pdf:'EcomIQ_Executive_Report.pdf',html:'EcomIQ_Management_Report.html'};
 const reportUrls=new Map();
 async function reportUrl(type){
-  if(location.protocol!=='file:')return apiOrigin+'/reports/'+reportFiles[type]+(connection.uploadedAt?'?v='+encodeURIComponent(connection.uploadedAt):'');
+  if(location.protocol!=='file:')return (connection.online?apiOrigin+'/reports/':'reports/')+reportFiles[type]+(connection.uploadedAt?'?v='+encodeURIComponent(connection.uploadedAt):'');
   if(!reportUrls.has(type)){
     const data=document.getElementById('report-'+type);
     if(!data)return 'http://127.0.0.1:8000/reports/'+reportFiles[type];

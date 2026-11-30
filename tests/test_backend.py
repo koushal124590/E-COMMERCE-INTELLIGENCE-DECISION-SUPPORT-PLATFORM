@@ -211,6 +211,27 @@ class TestBackendAPI(unittest.TestCase):
         r_none = self.client.post("/api/dataset/upload", files={"file": ("cancels.csv", only_cancels.encode("utf-8"), "text/csv")})
         self.assertEqual(r_none.status_code, 400)
 
+    def test_17_spaced_aliases_latin1_and_alphanumeric_ids(self):
+        """Test spaced headers, semicolon + latin1 CSV encoding, and alphanumeric customer IDs."""
+        tricky_csv = (
+            "Invoice No;Stock Code;Product Name;Quantity;Invoice Date;Unit Price;Customer ID;Country\n"
+            "INV-1;SKU-A;Café Mug £5;2;2026-01-10;5.50;CUST-101;France\n"
+            "INV-2;SKU-B;Espresso Spoon;3;2026-02-12;3.25;CUST-102;Germany\n"
+        )
+        try:
+            resp = self.client.post(
+                "/api/dataset/upload",
+                data={"business_name": "Euro Cafe"},
+                files={"file": ("euro.csv", tricky_csv.encode("latin1"), "text/csv")},
+            )
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data["workspace_id"], "euro_cafe")
+            self.assertEqual(data["total_customers"], 2)
+            self.assertEqual(data["total_products"], 2)
+        finally:
+            self.client.post("/api/dataset/reset")
+
 
 if __name__ == "__main__":
     unittest.main()
